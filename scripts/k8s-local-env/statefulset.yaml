@@ -1,0 +1,177 @@
+---
+# Source: kafka/templates/controller-eligible/statefulset.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: automq-release-kafka-controller
+  namespace: "automq"
+  labels:
+    app.kubernetes.io/instance: automq-release
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/version: 3.9.0
+    helm.sh/chart: kafka-31.5.0
+    app.kubernetes.io/component: controller-eligible
+    app.kubernetes.io/part-of: kafka
+spec:
+  podManagementPolicy: Parallel
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: automq-release
+      app.kubernetes.io/name: kafka
+      app.kubernetes.io/component: controller-eligible
+      app.kubernetes.io/part-of: kafka
+  serviceName: automq-release-kafka-controller-headless
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: automq-release
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: kafka
+        app.kubernetes.io/version: 3.9.0
+        helm.sh/chart: kafka-31.5.0
+        app.kubernetes.io/component: controller-eligible
+        app.kubernetes.io/part-of: kafka
+      annotations:
+        checksum/configuration: fdd43def3659ca0d7f078aeea88741b43ea7bd07e9bd2a2f394a1fb718eafedf
+        checksum/passwords-secret: 711c2f6a5a7c1f587628b571fa76db9f28c5aa8cb8effdadccadc537c9f480f0
+    spec:
+      
+      automountServiceAccountToken: false
+      hostNetwork: false
+      hostIPC: false
+      affinity:
+        podAffinity:
+          
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: automq-release
+                    app.kubernetes.io/name: kafka
+                    app.kubernetes.io/component: controller-eligible
+                topologyKey: kubernetes.io/hostname
+              weight: 1
+        nodeAffinity:
+          
+      securityContext:
+        fsGroup: 1001
+        fsGroupChangePolicy: Always
+        seccompProfile:
+          type: RuntimeDefault
+        supplementalGroups: []
+        sysctls: []
+      serviceAccountName: automq-release-kafka
+      enableServiceLinks: true
+      containers:
+        - name: kafka
+          image: automqinc/automq:1.6.0-bitnami
+          imagePullPolicy: "IfNotPresent"
+          command:
+            - sh
+            - '-c'
+          args:
+            - >
+              mkdir -p /data/automq/wal;
+              mkdir -p /data/automq/kraft;
+              mkdir -p /data/automq/logs;
+              POD_ID=$(echo "$MY_POD_NAME" | rev | cut -d'-' -f 1 | rev);
+              echo "Pod Name: ${MY_POD_NAME}";
+              echo "Pod IP: ${POD_IP}";
+              echo "Node ID: ${POD_ID}";
+              cp /opt/kafka/kafka/config/server.properties /tmp/server.properties;
+              sed -i "s/advertised-address-placeholder/${POD_IP}/g" /tmp/server.properties;
+              
+              echo "Starting Kafka...";
+              /opt/kafka/kafka/bin/kafka-server-start.sh /tmp/server.properties \
+                    --override cluster.id=${KAFKA_KRAFT_CLUSTER_ID} \
+                    --override node.id=${POD_ID} \
+                    --override advertised.listeners=INTERNAL://${POD_IP}:9092;
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 1001
+            runAsNonRoot: true
+            runAsUser: 1001
+            seLinuxOptions: {}
+          env:
+            - name: LOG_DIR
+              value: "/data/automq/logs"
+            - name: BITNAMI_DEBUG
+              value: "true"
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: KAFKA_HEAP_OPTS
+              value: "-Xmx1g -Xms1g -XX:MaxDirectMemorySize=1g -XX:MetaspaceSize=96m"
+            - name: KAFKA_KRAFT_CLUSTER_ID
+              value: "test"
+            - name: KAFKA_S3_ACCESS_KEY
+              value: minioadmin
+            - name: KAFKA_S3_SECRET_KEY
+              value: minioadmin
+          ports:
+            - name: controller
+              containerPort: 9093
+            - name: client
+              containerPort: 9092
+          livenessProbe:
+            failureThreshold: 3
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
+            exec:
+              command:
+                - pgrep
+                - -f
+                - kafka
+          readinessProbe:
+            failureThreshold: 6
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
+            tcpSocket:
+              port: "controller"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data/automq
+            - name: kafka-config
+              mountPath: /opt/kafka/kafka/config/server.properties
+              subPath: server.properties
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: kafka-config
+          configMap:
+            name: automq-release-kafka-controller-configuration
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes:
+          - "ReadWriteOnce"
+        resources:
+          requests:
+            storage: "8Gi"
